@@ -1,164 +1,164 @@
-# ScreenShare — LAN screen sharing over MJPEG
+# ScreenShare — передача экрана по локальной сети через MJPEG
 
-WPF-free C#/.NET 10 HTTP screen-capture server. Captures the screen, encodes to JPEG, and streams it in real time to a browser viewer over `multipart/x-mixed-replace` (no JavaScript required on the viewer side).
+Сервер захвата экрана на C#/.NET 10 без WPF. Захватывает экран, кодирует в JPEG и передаёт в реальном времени в браузер через `multipart/x-mixed-replace` (JavaScript на стороне зрителя не требуется).
 
-> **Note:** In the original specification the target was .NET 8; this codebase targets **.NET 10** because only the .NET 10 SDK was available. Changing `TargetFramework` back to `net8.0-windows` is a one-line edit.
+> **Примечание:** в исходном ТЗ целевая версия была .NET 8, но код нацелен на **.NET 10**, так как в среде был только этот SDK. Переход на `net8.0-windows` — замена одной строки `TargetFramework`.
 
 ---
 
-## 📺 How it works
+## 📺 Как это работает
 
 ```
-Screen capture (ScreenCapturer)
-        │  CopyFromScreen → JPEG (quality/FPS configurable)
+Захват экрана (ScreenCapturer)
+        │  CopyFromScreen → JPEG (качество/кадры настраиваются)
         ▼
-FrameHub ──► per-client DropOldest channel (depth 1)
+FrameHub ──► канал для каждого клиента DropOldest (глубина 1)
         ▼
 MjpegStream ──► HTTP GET /stream  (multipart/x-mixed-replace)
         ▼
-Browser <img src="/stream">  (works with JS disabled)
+Браузер <img src="/stream">  (работает без JavaScript)
 ```
 
-- **Server:** `HttpListener` + minimal endpoint map (`Program.cs`)
-- **Capture:** `ScreenCapturer` (System.Drawing, `CopyFromScreen` + `JpegEncoder`)
-- **Streaming:** `FrameHub` fan-out with per-client depth-1 channels (live video prefers dropping stale frames over latency)
-- **Auth:** plaintext HTTP Basic Auth; **password-only** authentication (username is not verified, it becomes the viewer display name)
+- **Сервер:** `HttpListener` + минимальный набор маршрутов (`Program.cs`)
+- **Захват:** `ScreenCapturer` (System.Drawing, `CopyFromScreen` + `JpegEncoder`)
+- **Трансляция:** `FrameHub` — раздача клиентам с каналом глубины 1 (для живого видео предпочтительнее отбрасывать устаревшие кадры, чем увеличивать задержку)
+- **Аутентификация:** простой HTTP Basic Auth plaintext; **аутентификация только по паролю** (имя пользователя не проверяется, оно становится именем отображения зрителя)
 
 ---
 
-## 🚀 Quick start
+## 🚀 Быстрый старт
 
 ```bash
-# 1. Build
+# 1. Сборка
 dotnet build ScreenShare.slnx -c Release
 
-# 2. Run (example)
+# 2. Запуск (пример)
 ScreenShare.exe --port 8080 --password adminpw --viewer-password viewpw
 
-# 3. Open in browser
-http://<your-ip>:8080/
+# 3. Открыть в браузере
+http://<ваш-ip>:8080/
 ```
 
-Login with **any username** + `adminpw` for admin, or any username + `viewpw` for viewer.
+Входите под **любым именем** + `adminpw` для администратора, или любым именем + `viewpw` для зрителя.
 
 ---
 
-## 🖥️ CLI options
+## 🖥️ Параметры командной строки
 
-| Option | Description |
-|--------|-------------|
-| `--port <n>` | HTTP port (default: 8080) |
-| `--password <pw>` | Admin password (required for admin role) |
-| `--viewer-password <pw>` | Viewer password (optional; omitting disables viewer role separation) |
-| `--fixed-password <pw>` | Requires `--password`; use a single shared password for both roles |
-| `--fps <n>` | Target capture FPS (1–60, default: 10) |
-| `--quality <n>` | JPEG quality 10–100 (default: 70) |
-| `--max-width <n>` | Max capture width for downscaling |
-| `--monitor <name>` | Monitor device name |
-| `--cursor` | Capture mouse cursor |
-| `--max-clients <n>` | Concurrent viewer limit |
-| `--no-viewer-role` | Restore single-role (admin-only) behaviour |
+| Параметр | Описание |
+|----------|----------|
+| `--port <n>` | HTTP-порт (по умолчанию: 8080) |
+| `--password <pw>` | Пароль администратора (обязателен для роли админа) |
+| `--viewer-password <pw>` | Пароль зрителя (необязателен; без него разделение ролей отключено) |
+| `--fixed-password <pw>` | Требует явного `--password`; использование одного shared пароля для обеих ролей |
+| `--fps <n>` | Целевая частота кадров (1–60, по умолчанию: 10) |
+| `--quality <n>` | Качество JPEG 10–100 (по умолчанию: 70) |
+| `--max-width <n>` | Максимальная ширина захвата для downscaling |
+| `--monitor <name>` | Имя устройства монитора |
+| `--cursor` | Захватывать курсор мыши |
+| `--max-clients <n>` | Лимит одновременных зрителей |
+| `--no-viewer-role` | Восстановить поведение с одной ролью (только админ) |
 
-**Important:** `--fixed-password` **requires** an explicit `--password`. Otherwise it would silently mean an empty password (open stream) — the program now errors with exit code 1 instead. `--no-auth` is deliberately not offered.
+**Важно:** `--fixed-password` **требует** явного `--password`. Иначе это тихо signifcировало бы пустой пароль (открытый поток) — программа теперь завершается с кодом ошибки 1. `--no-auth` намеренно не предлагается.
 
 ---
 
-## 🔐 Roles & authentication
+## 🔐 Роли и аутентификация
 
-Two separate passwords enforce role separation:
+Два разных пароля обеспечивают разделение ролей:
 
-| Role | Password | Can do |
-|------|----------|--------|
-| **Admin** | `--password` | Start/stop stream, change settings, view admin panel, see viewer list |
-| **Viewer** | `--viewer-password` | View page, stream, status, and single frame; 403 on admin endpoints |
+| Роль | Пароль | Может делать |
+|------|----------|--------------|
+| **Админ** | `--password` | Старт/стоп трансляции, изменение настроек, админ-панель, просмотр списка зрителей |
+| **Зритель** | `--viewer-password` | Просмотр страницы, потока, статуса и одного кадра; 403 на админские эндпоинты |
 
-- A shared password would defeat role separation, so `--password` and `--viewer-password` must differ.
-- `--no-viewer-role` restores single-role behaviour.
-- **Username is not authenticated.** Any username works with the correct password; the typed username becomes the viewer's **display name**.
-- Viewer names travel in a **cookie** (`ss-viewer-name`) because `<img src="/stream">` cannot send custom headers. Changing the name reopens the MJPEG session so it re-registers.
+- Общий пароль annihilates разграничение ролей, поэтому `--password` и `--viewer-password` должны отличаться.
+- `--no-viewer-role` восстанавливает поведение с одной ролью.
+- **Имя пользователя не аутентифицируется.** Любое имя работает с верным паролем; введённое имя становится **именем отображения** зрителя.
+- Имена зрителей передаются в **куке** (`ss-viewer-name`), потому что `<img src="/stream">` не может отправлять кастомные заголовки. Смена имени переоткрывает MJPEG-сессию, и она перерегистрируется.
 
-### Endpoints
+### Эндпоинты
 
-| Endpoint | Method | Admin | Viewer |
-|----------|--------|-------|--------|
+| Эндпоинт | Метод | Админ | Зритель |
+|----------|--------|-------|---------|
 | `/` | GET | 200 | 200 |
 | `/stream` | GET | 200 | 200 |
 | `/api/frame.jpg` | GET | 200 | 200 |
-| `/api/status` | GET | 200 (full clients list) | 200 (empty `clients` array) |
+| `/api/status` | GET | 200 (полный список клиентов) | 200 (пустой массив `clients`) |
 | `/api/me` | GET | 200 | 200 |
 | `/api/viewer/name` | POST | 200 | 200 |
 | `/api/start` | POST | 200 | **403** |
 | `/api/stop` | POST | 200 | **403** |
 | `/api/settings` | POST | 200 | **403** |
 
-Admin panel hides start/stop/settings controls for viewers (verified client-side).
+Админ-панель скрывает кнопки старт/стоп/настройки для зрителей (проверено на стороне клиента).
 
 ---
 
-## 👤 Viewer display names
+## 👤 Имя отображения зрителя
 
-1. User enters a username in the browser's Basic Auth dialog.
-2. `/api/me` returns that username.
-3. On first page load, if the login username differs from the last used one, it is adopted as the display name.
-4. The viewer can edit the name in the page field; it is saved via `POST /api/viewer/name` and stored in a cookie.
-5. Admin sees the name in the **"Кто смотрит" (Who is watching)** panel along with address, bytes transferred, and duration.
+1. Пользователь вводит имя в окне входа Basic Auth браузера.
+2. `/api/me` возвращает это имя.
+3. При первой загрузке страницы, если имя входа отличается от последнего использованного, оно采用вается как имя отображения.
+4. Зритель может отредактировать имя в поле на странице; оно сохраняется через `POST /api/viewer/name` и записывается в куку.
+5. Админ видит имя в панели **"Кто смотрит"** вместе с адресом, количеством переданных байт и продолжительностью.
 
-Names are sanitised server-side (max 32 chars, control/markup/quote characters stripped) and rendered via `textContent` — no HTML injection.
+Имена санитизируются на сервере (макс. 32 символа, удаляются управляющие/разметка/кавычки) и рендерятся через `textContent` — никакого HTML-инъектирования.
 
-Empty name falls back to `Наблюдатель N` (Observer N).
+Пустое имя заменяется на `Наблюдатель N` (Observer N).
 
 ---
 
-## 🧱 Firewall (Windows)
+## 🧱 Брандмауэр (Windows)
 
-No firewall rule exists for ScreenShare.exe by default, so Windows blocks inbound connections from other LAN devices.
+Правило брандмауэра для ScreenShare.exe по умолчанию не существует, поэтому Windows блокирует входящие подключения с других устройств в LAN.
 
-On first start the app prints the exact command to run **once as Administrator**:
+При первом запуске приложение выводит точную команду для запуска **один раз от имени Администратора**:
 
 ```cmd
 netsh advfirewall firewall add rule name="ScreenShare" dir=in action=allow localport=8080 program="C:\...\ScreenShare.exe"
 ```
 
-Until this is done, only `localhost` can connect.
+Пока это не сделано, подключаться может только `localhost`.
 
 ---
 
-## 📊 Startup & port conflict
+## 📊 Запуск и конфликт порта
 
-- The startup banner prints **only after** `app.StartAsync()` succeeds.
-- If the port is occupied: clean message + exit code 1, **no banner**, and the first instance keeps running.
-- `app.WaitForShutdownAsync()` is used (`RunAsync()` after `StartAsync()` would throw "Server has already started").
-
----
-
-## ⚡ Performance & quality indicators
-
-Two pairs of metrics are exposed in `/api/status`:
-
-| Field | Meaning |
-|-------|---------|
-| `averageFps` / `averageFrameBytes` | Lifetime averages (since capture started) |
-| `recentFps` / `recentFrameBytes` | Exponentially smoothed **current** values |
-
-This matters: changing FPS or quality does **not** instantly move the lifetime average (it dilutes toward history), so the panel shows `recent*` values to reflect the active setting immediately.
-
-FPS is re-read from options on **every capture iteration** (not captured once before the loop), so changing `--fps` at runtime takes effect immediately. JPEG quality is re-read per frame.
+- Стартовый баннер печатается **только после** успешного `app.StartAsync()`.
+- Если порт занят: чистое сообщение + код выхода 1, **без баннера**, первый экземпляр продолжает работать.
+- Используется `app.WaitForShutdownAsync()` (`RunAsync()` после `StartAsync()` выбросит "Server has already started").
 
 ---
 
-## ❌ What is NOT implemented
+## ⚡ Метрики производительности и качества
 
-| Feature | Reason |
-|---------|--------|
-| **WebRTC** | `SIPSorcery` video media track requires native `libh264`, which is not redistributable. Deliberately documented as ❌ in README rather than faked. |
-| `--no-auth` | Not offered; auth is mandatory. |
-| Shared/fixed password without explicit `--password` | Now errors with exit 1 instead of silently opening the stream. |
+В `/api/status` доступны две пары метрик:
 
-Basic Auth is **plaintext HTTP** — documented as unsuitable for untrusted networks.
+| Поле | Значение |
+|------|----------|
+| `averageFps` / `averageFrameBytes` | Кумулятивные средние (с момента начала захвата) |
+| `recentFps` / `recentFrameBytes` | Экспоненциально сглаженные **текущие** значения |
+
+Это важно: изменение FPS или качества не сдвигает кумулятивное среднее мгновенно (оно размывается к истории), поэтому панель показывает `recent*` значения, чтобы отразить текущий режим.
+
+FPS читается из настроек на **каждой итерации захвата** (а не один раз перед циклом), поэтому изменение `--fps` во время работы вступает в силу сразу. Качество JPEG тоже перечитывается каждый кадр.
 
 ---
 
-## 📁 File structure
+## ❌ Что НЕ реализовано
+
+| Функция | Причина |
+|---------|---------|
+| **WebRTC** | ВидеOMEDIA-трек SIPSorcery требует нативного `libh264`, который не распространяется. Задокументирован как ❌ в README, а не имитирован. |
+| `--no-auth` | Не предлагается; аутентификация обязательна. |
+| Общий/фиксированный пароль без явного `--password` | Теперь ошибка с кодом 1 вместо тихого открытого потока. |
+
+Basic Auth — **plaintext HTTP** — задокументирован как неподходящий для ненадёжных сетей.
+
+---
+
+## 📁 Структура файлов
 
 ```
 ScreenShare/
@@ -167,22 +167,22 @@ ScreenShare/
 ├── .gitignore
 ├── ScreenShare.Core/
 │   ├── Capture/
-│   │   ├── ScreenCapturer.cs      ← capture loop, FPS/quality re-read per frame
+│   │   ├── ScreenCapturer.cs      ← цикл захвата, FPS/quality перечитываются каждый кадр
 │   │   ├── CaptureOptions.cs
-│   │   ├── CaptureStatistics.cs   ← lifetime + recent (smoothed) metrics
+│   │   ├── CaptureStatistics.cs   ← lifetime + недавние (сглаженные) метрики
 │   │   └── Frame.cs
 │   ├── Encoding/
 │   │   └── JpegEncoder.cs
 │   └── Streaming/
-│       └── FrameHub.cs            ← DropOldest per-client fan-out
+│       └── FrameHub.cs            ← раздача клиентам DropOldest
 ├── ScreenShare.Server/
-│   ├── Program.cs                 ← endpoints, AdminOnly policy, startup banner
-│   ├── ServerOptions.cs           ← CLI parsing, BasicAuthHandler, Roles
-│   ├── BroadcastService.cs        ← capture service, client registry, ApplyOptions
-│   ├── ViewerPage.cs              ← viewer HTML/JS, login, name save
-│   ├── ViewerNames.cs             ← sanitise, cookie read/write
-│   ├── MjpegStream.cs             ← multipart/x-mixed-replace writer
-│   ├── StartupBanner.cs           ← firewall detection, allow-command, banner
+│   ├── Program.cs                 ← эндпоинты, политика AdminOnly, баннер запуска
+│   ├── ServerOptions.cs           ← парсинг CLI, BasicAuthHandler, Roles
+│   ├── BroadcastService.cs        ← служба захвата, реестр клиентов, ApplyOptions
+│   ├── ViewerPage.cs              ← HTML/JS зрителя, логин, сохранение имени
+│   ├── ViewerNames.cs             ← санитизация, чтение/запись куки
+│   ├── MjpegStream.cs             ← писатель multipart/x-mixed-replace
+│   ├── StartupBanner.cs           ← определение брандмауэра, команда разрешения, баннер
 │   └── Networking/
 │       └── NetworkInfo.cs
 └── ...
@@ -190,25 +190,25 @@ ScreenShare/
 
 ---
 
-## 🧪 Verified behaviour (during development)
+## 🧪 Проверенное поведение (в ходе разработки)
 
-- FPS change 10 → 30 → 3: actual rate follows target within ~0.2 fps; `recentFps` tracks reality.
-- JPEG quality 70 → 100 → 10: measured frame size 122 KB → 407 KB → 54 KB.
-- Stop → Start: fresh `CancellationTokenSource` per start; counters preserved; uptime accumulates.
-- Viewer/admin role separation: viewer gets 403 on admin endpoints, admin UI hides controls.
-- Cyrillic names byte-exact (`Д0-90-Д0-Б0...` = "Анна"); sanitisation verified.
-
----
-
-## 📜 License
-
-MIT — see `LICENSE`.
+- Изменение FPS 10 → 30 → 3: реальная частота следует за целевой с погрешностью ~0.2 fps; `recentFps` отслеживает реальность.
+- Изменение качества JPEG 70 → 100 → 10: измеренный размер кадра 122 КБ → 407 КБ → 54 КБ.
+- Стоп→Старт: новый `CancellationTokenSource` на каждый старт; счётчики сохраняются; время работы накапливается.
+- Разделение ролей зритель/админ: зритель получает 403 на админские эндпоинты, админская панель скрывает элементы управления.
+- Кириллические имена проверены побайтово (`Д0-90-Д0-Б0...` = "Анна"); санитизация проверена.
 
 ---
 
-## ⚠️ Notes for deployment
+## 📜 Лицензия
 
-1. **Install Git for Windows** to push this repo (Git is not installed on the build machine).
-2. **Run the `netsh` firewall rule once as Administrator** before other LAN devices can connect.
-3. ScreenShare runs **without admin**; NetGuard (separate repo) requires admin.
-4. Basic Auth sends credentials in plaintext — do not expose this server to untrusted networks without a tunnel/VPN.
+MIT — см. `LICENSE`.
+
+---
+
+## ⚠️ Примечания к развёртыванию
+
+1. **Установите Git for Windows** для публикации репозитория (Git на машине не установлен).
+2. **Запустите правило `netsh` один раз от имени Администратора** перед тем, как другие устройства в LAN смогут подключаться.
+3. ScreenShare запускается **без прав администратора**; NetGuard (отдельный репозиторий) требует прав администратора.
+4. Basic Auth отправляет учётные данные в открытом виде — не выставляйте этот сервер в ненадёжные сети без туннеля/VPN.
